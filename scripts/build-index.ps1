@@ -6,52 +6,53 @@ $root = Get-LibRoot
 # por conta propria (rodando este script solo) - ver lint-clusters.ps1.
 $parsedDocs = if ($ParsedDocs) { $ParsedDocs } else { Get-ParsedDocs $root }
 $rows = @()
-$maxNum = 1
-$maxPseudoTask = 900
+# Doc ativo sem toque ha mais que isso aparece marcado "parado" no INDEX -
+# status manual diverge; o aviso obriga a decidir (fechar ou retomar).
+$staleDays = 14
+$todayDate = (Get-Date).Date
 
 foreach ($d in $parsedDocs) {
     $f = $d.File
     $p = $d.Parsed
-    if (-not $p -or -not $p.Meta['number']) { continue }
-    if ($p.Meta['number'] -match '^\d+$') {
-        $n = [int]$p.Meta['number']
-        if ($n -gt $maxNum) { $maxNum = $n }
-    }
-    if ($p.Meta['pseudo_task'] -match '^\d+$') {
-        $n = [int]$p.Meta['pseudo_task']
-        if ($n -gt $maxPseudoTask) { $maxPseudoTask = $n }
-    }
+    # `number:` deixou de ser obrigatorio em 2026-11-17 - basta `type:`.
+    if (-not $p -or -not $p.Meta['type']) { continue }
     $rel = $f.FullName.Substring($root.Length + 1) -replace '\\', '/'
-    $num = $p.Meta['number'].PadLeft(2, '0')
     $status = Clean-Field $(if ($p.Meta['status']) { $p.Meta['status'] } else { 'draft' })
     $statusLabel = if ($script:StatusLabels.ContainsKey($status)) { $script:StatusLabels[$status] } else { $status }
+    $updated = Clean-Field $p.Meta['updated']
+    if ($status -in @('draft', 'in_progress') -and $updated -match '^\d{4}-\d{2}-\d{2}$') {
+        $age = ($todayDate - [datetime]::ParseExact($updated, 'yyyy-MM-dd', $null)).Days
+        if ($age -gt $staleDays) { $statusLabel = "$statusLabel (parado ha $age dias)" }
+    }
+    $rec = [ordered]@{ path = $rel; type = $p.Meta['type']; status = $status; task = $p.Meta['task'] }
+    foreach ($k in @('ids', 'repo', 'titulo_busca', 'function', 'cluster', 'branch', 'pr_pending', 'pr_merged')) {
+        if ($p.Meta[$k]) { $rec[$k] = Clean-Field $p.Meta[$k] }
+    }
+    $rec['updated'] = $updated
     $rows += [PSCustomObject]@{
-        Num = [int]$p.Meta['number']
+        Json = ($rec | ConvertTo-Json -Compress)
+        Updated = $updated
         Type = $p.Meta['type']
         Status = $status
-        Line = "| $num | [``$rel``]($rel) | $statusLabel | $($p.Meta['repo']) | $($p.Meta['task']) | $($p.Meta['function']) |"
+        Line = "| $(Format-DisplayDate $updated) | [``$rel``]($rel) | $statusLabel | $($p.Meta['repo']) | $($p.Meta['task']) | $($p.Meta['function']) |"
     }
 }
-$next = $maxNum + 1
-$nextPseudoTask = $maxPseudoTask + 1
 $today = Get-Date -Format 'dd/MM/yyyy'
 
 $tableHeader = @(
-    '| # | Arquivo | Status | Repo | Task | Funcao |'
+    '| Atualizado | Arquivo | Status | Repo | Task | Funcao |'
     '|:--|:--|:--|:--|:--|:--|'
 )
 
 # INDEX.md fica pequeno de proposito (ativas + cabecalho) - e' o unico arquivo
-# que se espera ler por completo; historico cresce pra sempre em CATALOGO.md,
-# consultado so por grep/busca pontual (ver controle-documentacao).
+# que se espera ler por completo. Historico: catalogo.jsonl, um doc por linha
+# (grep devolve o registro inteiro numa linha - feito para agente, nao humano).
 $index = @(
     '# Indice - Biblioteca'
     ''
     '> **Gerado automaticamente.** Nao editar. Rode ``scripts/sync-all.ps1`` apos alterar documentos.'
     ''
     "**Pasta:** ``$root``  "
-    "**Proximo numero:** ``$next``  "
-    ('**Proximo pseudo_task (doc ``task: general`` sem numero de task real):** ``' + $nextPseudoTask + '``  ')
     "**Atualizado:** $today"
     ''
     '---'
@@ -60,17 +61,16 @@ $index = @(
     ''
     '| Acao | Onde |'
     '|:--|:--|'
-    '| Regras e templates | [`01-regras-biblioteca.md`](01-regras-biblioteca.md) |'
-    '| Skill do agente | ``~/.cursor/skills/controle-documentacao/SKILL.md`` |'
-    '| Templates | [`_templates/`](_templates/) |'
+    '| Regras | [`01-regras-biblioteca.md`](01-regras-biblioteca.md) |'
+    '| Task nova (formato atual) | [`_templates/task.md`](_templates/task.md), salvar em `tasks/` |'
     '| Sincronizar tabelas + indice | ``scripts/sync-all.ps1`` |'
-    '| Historico completo (busca pontual, nao ler por completo) | [`CATALOGO.md`](CATALOGO.md) |'
+    '| Historico (grep, um doc por linha) | `catalogo.jsonl` |'
     ''
     '---'
     ''
 )
 
-$active = $rows | Where-Object { $_.Status -in @('draft', 'in_progress') } | Sort-Object Num -Descending
+$active = $rows | Where-Object { $_.Status -in @('draft', 'in_progress') } | Sort-Object Updated -Descending
 if ($active.Count -gt 0) {
     $index += '## Em andamento agora'
     $index += ''
@@ -82,29 +82,8 @@ if ($active.Count -gt 0) {
 $out = Join-Path $root 'INDEX.md'
 [System.IO.File]::WriteAllText($out, ($index -join "`r`n"))
 
-$catalogo = @(
-    '# Catalogo completo - Biblioteca'
-    ''
-    '> **Gerado automaticamente.** Nao editar. Historico de tudo, agrupado por'
-    '> tipo, mais recente primeiro. So consultar via grep/busca pontual — nao'
-    '> ler por completo (cresce pra sempre). Ativas ficam em [`INDEX.md`](INDEX.md).'
-    ''
-    '---'
-    ''
-)
-
-$groupOrder = @('task-code', 'task-planning', 'testes', 'resumo', 'handover-tecnico', 'delegada', 'rules')
-foreach ($type in $groupOrder) {
-    $group = $rows | Where-Object { $_.Type -eq $type } | Sort-Object Num -Descending
-    if ($group.Count -eq 0) { continue }
-    $typeLabel = if ($script:TypeLabels.ContainsKey($type)) { $script:TypeLabels[$type] } else { $type }
-    $catalogo += "## $typeLabel"
-    $catalogo += ''
-    $catalogo += $tableHeader
-    foreach ($r in $group) { $catalogo += $r.Line }
-    $catalogo += ''
-}
-
-$catOut = Join-Path $root 'CATALOGO.md'
-[System.IO.File]::WriteAllText($catOut, ($catalogo -join "`r`n"))
-Write-Host "build-index: $($rows.Count) entradas, proximo #$next, proximo pseudo_task $nextPseudoTask"
+# catalogo.jsonl: todos os docs com frontmatter, mais recente primeiro.
+$catOut = Join-Path $root 'catalogo.jsonl'
+$jsonl = @($rows | Sort-Object Updated -Descending | ForEach-Object { $_.Json })
+[System.IO.File]::WriteAllText($catOut, (($jsonl -join "`n") + "`n"))
+Write-Host "build-index: $($rows.Count) entradas"

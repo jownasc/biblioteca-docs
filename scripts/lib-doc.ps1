@@ -7,6 +7,7 @@ if ((Split-Path $script:LibRoot -Leaf) -eq '_ferramenta') { $script:LibRoot = Sp
 
 $script:TypeLabels = @{
     'rules' = 'Regras'
+    'task' = 'Task'
     'task-code' = 'Task code'
     'task-planning' = 'Task planning'
     'testes' = 'Testes'
@@ -131,66 +132,22 @@ function Parse-Frontmatter([string]$text) {
     return @{ Meta = $meta; Body = $body }
 }
 
-function Get-TaskCell([string]$task) {
-    $t = Clean-Field $(if ($task) { $task } else { 'general' })
-    if ($t -match '^\d+$') { return "Task **$t**" }
-    return '**Geral**'
-}
-
-function Build-Badge($meta) {
-    $status = Clean-Field $(if ($meta['status']) { $meta['status'] } else { 'draft' })
-    $statusLabel = if ($script:StatusLabels.ContainsKey($status)) { $script:StatusLabels[$status] } else { $status }
-    $emoji = if ($script:StatusEmoji.ContainsKey($status)) { $script:StatusEmoji[$status] } else { '' }
-    $repo = Clean-Field $meta['repo']
-    $updated = Format-DisplayDate $meta['updated']
-
-    $parts = @("$emoji **$statusLabel**", "``$repo``", $updated)
-    $line = ($parts -join ' | ')
-    return "<!-- badge:auto -->`n$line`n<!-- /badge:auto -->"
-}
-
-function Insert-Badge([string]$body, [string]$badge) {
-    if ($body -match '(?m)^# .*$') {
-        $m = [regex]::Match($body, '(?m)^# .*$')
-        $insertAt = $m.Index + $m.Length
-        $before = $body.Substring(0, $insertAt)
-        $after = $body.Substring($insertAt) -replace '^(\r?\n)+', ''
-        return "$before`n`n$badge`n`n$after"
-    }
-    return "$badge`n`n$body"
-}
-
-function Build-MetadataFooter($meta) {
-    $num = Clean-Field $meta['number']
-    $typ = Clean-Field $meta['type']
-    $label = if ($script:TypeLabels.ContainsKey($typ)) { $script:TypeLabels[$typ] } else { $typ }
-    $stub = Clean-Field $(if ($meta['stub']) { $meta['stub'] } else { $script:EmDash })
-    $stubCell = if ($stub -eq $script:EmDash -or $stub -eq '-' -or -not $stub) { "$script:EmDash" } else { "``$stub``" }
-    $author = Clean-Field $meta['author']
-    $planActive = Clean-Field $meta['plan_active']
-
-    $rows = @(
-        "| Numero | $num |"
-        "| Tipo | $label |"
-        "| Task | $(Get-TaskCell $meta['task']) |"
-        "| Stub | $stubCell |"
-    )
-    if ($typ -eq 'task-planning' -and $planActive) {
-        $rows += "| Plano ativo | ``$planActive`` |"
-    }
-    $rows += "| Autor | $author |"
-
-    $table = "| Campo | Valor |`n|---|---|`n" + ($rows -join "`n")
-    return "<!-- meta:auto -->`n<details>`n<summary>Metadados</summary>`n`n$table`n`n</details>`n<!-- /meta:auto -->`n"
-}
+# Desde 2026-12-10 o sync nao injeta mais badge/IDs/related/metadados no
+# corpo: o leitor e' o agente, que le o frontmatter direto. Strip-GeneratedParts
+# continua removendo os blocos antigos de qualquer doc tocado pelo sync.
 
 function Strip-GeneratedParts([string]$body) {
     # legado: tabela 3-colunas antiga, sempre no topo do body
     $body = $body -replace '(?s)^\| \| \| \|\r?\n\|:--\|:--\|:--\|\r?\n.*?(?=\r?\n# |\r?\n## |\z)', ''
     # blocos marcados, podem aparecer em qualquer posicao do body
     $body = $body -replace '(?s)<!-- badge:auto -->.*?<!-- /badge:auto -->\r?\n*', ''
+    $body = $body -replace '(?s)<!-- ids:auto -->.*?<!-- /ids:auto -->\r?\n*', ''
     $body = $body -replace '(?s)<!-- related:auto -->.*?<!-- /related:auto -->\r?\n*', ''
     $body = $body -replace '(?s)<!-- meta:auto -->.*?<!-- /meta:auto -->\r?\n*', ''
+    # bloco "Documentos relacionados" com marcador de abertura perdido (sobra
+    # de edicao manual) - o fechamento ficava orfao e o sync nao limpava.
+    $body = $body -replace '(?s)(?:^|\n)## Documentos relacionados\r?\n(?:- `[^`]+`\r?\n)*<!-- /related:auto -->\r?\n*', "`n"
+    $body = $body -replace '(?m)^<!-- /?(?:badge|ids|related|meta):auto -->\r?\n?', ''
     $body = $body -replace '(?s)^---\r?\n.*?\r?\n---\r?\n+', ''
     # limpeza de sequela: badges sem marcador gravados por uma versao anterior
     # do script (bug ja corrigido) ficam soltos como texto comum. Remove qualquer
@@ -213,20 +170,9 @@ function Get-ContentBody([string]$body) {
     return $body.TrimStart()
 }
 
-function Build-RelatedSection($meta) {
-    if (-not $meta['related'] -or @($meta['related']).Count -eq 0) { return '' }
-    $items = @()
-    foreach ($r in @($meta['related'])) {
-        $r = Clean-Field $r
-        if ($r) { $items += "- ``$r``" }
-    }
-    if ($items.Count -eq 0) { return '' }
-    return "<!-- related:auto -->`n## Documentos relacionados`n$($items -join "`n")`n<!-- /related:auto -->`n"
-}
-
 function Serialize-Frontmatter($meta) {
     $lines = @('---')
-    $order = @('number', 'type', 'status', 'repo', 'task', 'branch', 'function', 'titulo_busca', 'dev', 'dificuldade', 'estimativa', 'delegada_em', 'stub', 'cluster', 'pseudo_task', 'pr_pending', 'pr_merged', 'pr_rejected', 'plan_active', 'related', 'updated', 'author')
+    $order = @('number', 'type', 'status', 'repo', 'task', 'branch', 'function', 'titulo_busca', 'dev', 'dificuldade', 'estimativa', 'delegada_em', 'stub', 'cluster', 'pseudo_task', 'ids', 'pr_pending', 'pr_merged', 'pr_rejected', 'plan_active', 'related', 'updated', 'author')
     foreach ($key in $order) {
         if (-not $meta.Contains($key)) { continue }
         if ($key -eq 'related') {
@@ -268,17 +214,10 @@ function Sync-DocumentFile([string]$path) {
     if (-not $meta['status']) { $meta['status'] = 'draft' }
 
     $body = Get-ContentBody $parsed.Body
-    $badge = Build-Badge $meta
-    $body = Insert-Badge $body $badge
-
-    $related = Build-RelatedSection $meta
-    $footer = Build-MetadataFooter $meta
     $fm = Serialize-Frontmatter $meta
 
     $newText = $fm + $body
     if (-not $newText.EndsWith("`n")) { $newText += "`n" }
-    if ($related) { $newText += "`n" + $related }
-    $newText += "`n" + $footer
 
     $newText = $newText -replace "`n", "`r`n"
 
@@ -300,6 +239,7 @@ function Get-DocumentFiles([string]$root) {
             $_.FullName -notmatch '[\\/]_templates[\\/]' -and
             $_.FullName -notmatch '[\\/]_archive[\\/]' -and
             $_.FullName -notmatch '[\\/]progresso[\\/]' -and
+            $_.FullName -notmatch '[\\/]backup[\\/]' -and
             $_.Name -notin @('INDEX.md', 'README.md', 'CATALOGO.md') -and
             $_.DirectoryName -notmatch '[\\/]scripts[\\/]'
         }
@@ -321,33 +261,16 @@ function Get-ParsedDocs([string]$root) {
     return $docs
 }
 
-function Get-NextNumber($docs) {
-    $max = 1
-    foreach ($d in $docs) {
-        $p = Parse-Frontmatter ([IO.File]::ReadAllText($d.FullName))
-        if ($p -and $p.Meta['number'] -match '^\d+$') {
-            $n = [int]$p.Meta['number']
-            if ($n -gt $max) { $max = $n }
+# Itens abertos (`- [ ]`) numa secao "## Titulo" do corpo. Usado pelo sweep
+# de PR: task com pendencia aberta nao fecha sozinha so' porque os PRs
+# mergearam (bug real, 2026-12-10: 114129 fechada com PR da docs aberto).
+function Get-OpenChecklistCount([string]$body, [string]$heading) {
+    $parts = $body -split '(?m)(?=^## )'
+    foreach ($p in $parts) {
+        $first = ($p -split "`n")[0]
+        if ($first -match "^##\s+$([regex]::Escape($heading))\s*`$") {
+            return @([regex]::Matches($p, '(?m)^\s*[-*]\s+\[ \]')).Count
         }
     }
-    return $max + 1
-}
-
-# pseudo_task e' um contador separado do `number:` global - so pra doc
-# `task: general` que quer um numero curto e buscavel (ver
-# 01-regras-biblioteca.md, campo `pseudo_task`). Faixa 900+ desde
-# 2026-08-24 (decisao do usuario) - nunca colide visualmente com task id
-# real (ids de work item costumam ter 5-6 digitos, ex. 104691) e filtra so digitando "9" na
-# busca do dashboard. Historico pre-900: comecou em 13/14, renumerado
-# retroativamente pra 901/902 na mesma decisao.
-function Get-NextPseudoTask($docs) {
-    $max = 900
-    foreach ($d in $docs) {
-        $p = Parse-Frontmatter ([IO.File]::ReadAllText($d.FullName))
-        if ($p -and $p.Meta['pseudo_task'] -match '^\d+$') {
-            $n = [int]$p.Meta['pseudo_task']
-            if ($n -gt $max) { $max = $n }
-        }
-    }
-    return $max + 1
+    return 0
 }

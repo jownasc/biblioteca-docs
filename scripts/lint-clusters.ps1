@@ -19,7 +19,7 @@ $allDocs = @()
 foreach ($d in $parsedDocs) {
     $f = $d.File
     $p = $d.Parsed
-    if (-not $p -or -not $p.Meta['number']) { continue }
+    if (-not $p -or -not $p.Meta['type']) { continue }
     $task = Clean-Field $(if ($p.Meta['task']) { $p.Meta['task'] } else { 'general' })
     $rel = $f.FullName.Substring($root.Length + 1) -replace '\\', '/'
     $allDocs += [PSCustomObject]@{
@@ -30,6 +30,8 @@ foreach ($d in $parsedDocs) {
         Type    = Clean-Field $p.Meta['type']
         Repo    = Clean-Field $p.Meta['repo']
         Status  = Clean-Field $p.Meta['status']
+        Updated = Clean-Field $p.Meta['updated']
+        Body    = $p.Body
     }
 }
 # Checks (a)/(b)/(c) abaixo sao especificas de task: general - checks (d)
@@ -101,6 +103,55 @@ foreach ($d in $allDocs) {
             $warnings += "$($d.Path) - related quebrado, arquivo nao existe: $r"
         }
     }
+}
+
+# (e) notacao de ID (convencao de 2026-11-17): work item e' `AZ 118403`,
+# PR e' `repo#558`. `#118403` solto confunde Azure com PR. So' docs
+# tocados a partir da convencao - historico nao e' reescrito.
+foreach ($d in $allDocs) {
+    if ($d.Updated -lt '2026-11-17') { continue }
+    # codigo inline (`#118403`) e' exemplo/citacao da propria regra, nao uso
+    $clean = (Strip-GeneratedParts $d.Body) -replace '`[^`\r\n]*`', ''
+    $hits = @([regex]::Matches($clean, '(?<![\w/-])#1\d{5}\b') | ForEach-Object { $_.Value } | Select-Object -Unique)
+    if ($hits.Count) { $warnings += "$($d.Path) - work item com '#' ($($hits -join ', ')); usar 'AZ NNNNNN'" }
+}
+
+# (f) arquivo de estado da task ativa (`tasks/`, draft/in_progress) e' o que o
+# agente le para retomar: curto e com as secoes fixas. Historico vai para
+# `tasks/{card}-{slug}.historico.md` (sem frontmatter, fora do sync).
+$stateMaxLines = 150
+$statusMaxBullets = 5
+foreach ($d in $allDocs) {
+    if ($d.Type -ne 'task' -or $d.Status -notin @('draft', 'in_progress')) { continue }
+    $body = $d.Body -replace "`r", ''
+    $lines = @($body -split "`n").Count
+    if ($lines -gt $stateMaxLines) { $warnings += "$($d.Path) - $lines linhas (max $stateMaxLines): mover rodadas, review e detalhes para o .historico.md" }
+    foreach ($h in @('Status atual', 'O que falta')) {
+        if ($body -notmatch "(?m)^##\s+$h\s*$") { $warnings += "$($d.Path) - falta a secao '## $h'" }
+    }
+    $status = ($body -split '(?m)(?=^## )' | Where-Object { $_ -match '^##\s+Status atual' } | Select-Object -First 1)
+    if ($status) {
+        $bullets = @([regex]::Matches($status, '(?m)^[-*]\s')).Count
+        if ($bullets -gt $statusMaxBullets) { $warnings += "$($d.Path) - Status atual com $bullets bullets (max $statusMaxBullets): e' snapshot, nao log" }
+        if ($status -match '[\w-]#\d+|https?://') { $warnings += "$($d.Path) - Status atual cita PR/URL: isso fica no frontmatter ou no historico" }
+    }
+}
+
+# (g) pr_pending sem URL (`-`, em-dash, texto): o sweep ignora e avisa a cada
+# sync. Sem PR, o campo fica fora do frontmatter (add-pr.ps1 cria quando abrir).
+foreach ($d in $parsedDocs) {
+    if (-not $d.Parsed) { continue }
+    $pp = Clean-Field $d.Parsed.Meta['pr_pending']
+    if ($pp -and $pp -notmatch 'https?://github\.com/') {
+        $rel = $d.File.FullName.Substring($root.Length + 1) -replace '\\', '/'
+        $warnings += "$rel - pr_pending sem URL ('$pp'): remover a linha; registrar PR com scripts/add-pr.ps1"
+    }
+}
+
+# (h) exportacoes/ e' saida para humano (PDF/imagem): doc com frontmatter ali
+# vira card ativo no INDEX por engano.
+foreach ($d in $allDocs) {
+    if ($d.Path -like 'exportacoes/*') { $warnings += "$($d.Path) - doc com frontmatter em exportacoes/: mover para tasks/ ou tirar o frontmatter" }
 }
 
 if ($warnings.Count -gt 0) {
