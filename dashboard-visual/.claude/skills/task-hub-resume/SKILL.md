@@ -99,19 +99,18 @@ precisar de julgamento.
    procurando um stash rotulado `checkpoint/<taskId selecionada>: ...` de
    uma pausa anterior (pode nao ser o mais recente da lista - combinar
    pelo rotulo, nao pela posicao). Se achar, `git stash pop`.
-5. **Reler os dados da task:** checar primeiro se existe
-   `progresso/{taskId}-{slug}.md` na Biblioteca (tipo `progresso`, ver
-   `controle-documentacao`) — se existir, e' ele que tem o estado real da
-   implementacao (pode divergir do `task-planning`, que so' reflete o
-   plano original). Depois abrir os demais docs relacionados
-   (`task-code`/`task-planning`/`testes`/`reqs`, o que existir via
-   `related:` no frontmatter) e resumir o que ja foi feito, o que falta,
-   e qualquer pendencia registrada (ex: "aguardando resposta do PO").
+5. **Reler os dados da task:** formato atual = so' o arquivo de estado
+   `tasks/{taskId}-{slug}.md` (Status atual, O que falta, Decisoes vigentes,
+   Armadilhas); o `.historico.md` so' por `grep` quando faltar um detalhe.
+   Task antiga: `progresso/` (se existir) e os docs de `related:`
+   (`task-code`/`task-planning`/`testes`/`reqs`). Resumir o que ja foi
+   feito, o que falta e qualquer pendencia (ex: "aguardando resposta do PO").
 6. **Reportar:** branch atual, o que foi restaurado (stash aplicado ou
    nao) e o resumo da task - pronto pra continuar trabalhando.
-7. **Manter o doc `resumo`:** ver skill `controle-documentacao` (tipo
-   `resumo`, um por task+repo). Se nao existir `resumo/{camada}/{taskId}-
-   {slug}.md` pra essa task+repo, criar agora. Atualizar as
+7. **Manter o doc da task:** ver skill `controle-documentacao`. Formato
+   atual: `tasks/{taskId}-{slug}.md` (um por task, todos os repos) — nunca
+   criar `resumo/` para task que ja tem `tasks/`. Task antiga sem `tasks/`:
+   `resumo/{taskId}-{slug}.md` por task+repo; se nao existir, criar. Atualizar as
    secoes **Status atual** e **O que falta** com o que foi levantado no
    passo 5 - bullets factuais, sem prosa polida (esse doc e' fonte de
    dado pro `dashboard.html`, nao leitura direta). Gravar tambem o campo
@@ -119,7 +118,7 @@ precisar de julgamento.
    topo da pagina de resumo) - atualizar sempre, mesmo se o valor nao
    mudou desde a ultima retomada. Nao precisa reescrever **O que foi
    implementado**/**REQs seguidas** aqui - isso e' o gate de fechamento
-   do `controle-documentacao` que finaliza. Rodar `sync-all.ps1` da Biblioteca depois.
+   que finaliza. Rodar `sync-all.ps1` da Biblioteca depois.
 
 ## Convencao do rotulo de checkpoint
 

@@ -2,14 +2,18 @@
 biblioteca.config.json
 __pycache__/
 
+# Backup do ambiente (backup-ambiente): fica so local
+backup/
+
+# Backup local do ExitPlanMode (hook): nao versionar
+planos/
+
 # Gerado - cada clone produz o proprio
 INDEX.md
 CATALOGO.md
-dashboard-visual/dashboard.html
-dashboard-visual/archive.html
+catalogo.jsonl
+dashboard-visual/data.js
 dashboard-visual/paleta.html
-dashboard-visual/pendencias.html
-dashboard-visual/summaries/
 dashboard-visual/historico-nova-task.md
 scheduled_tasks.lock
 dashboard-visual/nova-task.html
